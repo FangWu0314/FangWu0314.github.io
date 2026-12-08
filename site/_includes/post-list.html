@@ -1,10 +1,17 @@
 <div class="post-list">
-{% for post in include.posts %}
-  {% assign searchable = post.search_text | default: post.content | strip_html %}
-  <article class="post-item" data-post data-categories="{{ post.categories | jsonify | escape }}" data-search="{{ post.title | append: ' ' | append: post.description | append: ' ' | append: searchable | downcase | escape }}">
-    <h2 class="post-item-title"><a href="{{ post.url | relative_url }}">{{ post.title | escape }}</a></h2>
-    <div class="post-meta"><time datetime="{{ post.date | date_to_xmlschema }}">{{ post.date | date: '%Y-%m-%d' }}</time>{% for category in post.categories %}<a class="category-label" href="{{ '/categories/' | relative_url }}#categories-{{ category | slugify: 'raw' | escape }}">{{ category }}</a>{% endfor %}{% if post.reading_time %}<span>{{ post.reading_time }} 分钟阅读</span>{% endif %}</div>
-    <p class="post-excerpt">{{ post.description | escape }}</p>
-  </article>
+{% assign years = include.posts | group_by_exp: "post", "post.date | date: '%Y'" %}
+{% for year in years %}
+  <section class="post-year" data-post-year>
+    <h2 class="post-year-header">{{ year.name }}</h2>
+    <ul class="post-year-items">
+    {% for post in year.items %}
+      {% assign searchable = post.search_text | default: post.content | strip_html %}
+      <li class="post-item" data-post data-categories="{{ post.categories | jsonify | escape }}" data-search="{{ post.title | append: ' ' | append: post.description | append: ' ' | append: searchable | downcase | escape }}">
+        <time class="post-item-date" datetime="{{ post.date | date_to_xmlschema }}">{{ post.date | date: '%m月%d日' }}</time>
+        <a class="post-item-title" href="{{ post.url | relative_url }}"{% if post.description %} title="{{ post.description | escape }}"{% endif %}>{{ post.title | escape }}</a>
+      </li>
+    {% endfor %}
+    </ul>
+  </section>
 {% endfor %}
 </div>

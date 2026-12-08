@@ -60,6 +60,7 @@
         entry.element.hidden = !visible;
         if (visible) count++;
       });
+      document.querySelectorAll('[data-post-year]').forEach(group => { group.hidden = !group.querySelector('[data-post]:not([hidden])'); });
       status.textContent = terms.length || category ? `找到 ${count} 篇文章` : '';
       document.querySelector('.empty-state').hidden = count !== 0;
       buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.category === category)));
