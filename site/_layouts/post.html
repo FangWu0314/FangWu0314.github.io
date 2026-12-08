@@ -8,7 +8,7 @@ layout: default
     <div class="post-meta"><time datetime="{{ page.date | date_to_xmlschema }}">{{ page.date | date: '%Y-%m-%d' }}</time>{% for category in page.categories %}<a class="category-label" href="{{ '/categories/' | relative_url }}#categories-{{ category | slugify: 'raw' | escape }}">{{ category }}</a>{% endfor %}{% if page.reading_time %}<span>{{ page.reading_time }} 分钟阅读</span>{% endif %}</div>
     {% if page.last_modified_at %}<p class="updated">更新于 {{ page.last_modified_at | date: '%Y-%m-%d' }}</p>{% endif %}
   </header>
-  {% if page.toc.size > 1 %}<details class="toc"><summary>文章目录 <span>{{ page.toc.size }}</span></summary><ol>{% for heading in page.toc %}<li class="toc-level-{{ heading.level }}"><a href="#{{ heading.id | escape }}">{{ heading.text | escape }}</a></li>{% endfor %}</ol></details>{% endif %}
+  {% if page.toc.size > 1 %}<details class="toc"><summary>文章目录 <span>{{ page.toc.size }}</span></summary><ol>{% for heading in page.toc %}<li class="toc-level-{{ heading.level }}"><a href="#{{ heading.id | escape }}">{{ heading.text | escape }}</a></li>{% endfor %}</ol></details>{% else %}<details class="toc" id="auto-toc" hidden><summary>文章目录 <span></span></summary><ol></ol></details>{% endif %}
   <div class="post-content" id="article-container">{{ content }}</div>
   <footer class="post-footer">
     {% if page.tags.size > 0 %}<p class="post-tags">{% for tag in page.tags %}<a href="{{ '/tags/' | relative_url }}#tags-{{ tag | slugify: 'raw' | escape }}"># {{ tag }}</a>{% endfor %}</p>{% endif %}

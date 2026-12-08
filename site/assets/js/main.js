@@ -1,4 +1,34 @@
 (() => {
+  const autoToc = document.querySelector('#auto-toc');
+  const article = document.querySelector('#article-container');
+  if (autoToc && article) {
+    const headings = [...article.querySelectorAll('h2, h3, h4')];
+    const usedIds = new Set([...document.querySelectorAll('[id]')].map(element => element.id));
+    const slugify = text => text.trim().toLocaleLowerCase()
+      .replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/[\s]+/g, '-').replace(/-+/g, '-');
+    headings.forEach((heading, index) => {
+      if (!heading.id) {
+        const base = slugify(heading.textContent) || `section-${index + 1}`;
+        let id = base;
+        let suffix = 2;
+        while (usedIds.has(id)) id = `${base}-${suffix++}`;
+        heading.id = id;
+        usedIds.add(id);
+      }
+      const item = document.createElement('li');
+      item.className = `toc-level-${Number(heading.tagName.slice(1)) - 1}`;
+      const link = document.createElement('a');
+      link.href = `#${encodeURIComponent(heading.id)}`;
+      link.textContent = heading.textContent.trim();
+      item.append(link);
+      autoToc.querySelector('ol').append(item);
+    });
+    if (headings.length > 1) {
+      autoToc.querySelector('summary span').textContent = headings.length;
+      autoToc.hidden = false;
+    }
+  }
+
   const menu = document.querySelector('.menu-toggle');
   const navigation = document.querySelector('.nav-links');
   if (menu && navigation) {
