@@ -35,8 +35,6 @@ PTX 内存模型是一个 **Scoped, Weakly-Ordered（带作用域的弱序）模
 - **作用域（Scope）**：管同步范围（`cta / cluster / gpu / sys`）
 - **代理通道（Proxy）**：管硬件通路（`generic / async / tensormap / alias`）
 
-> 前两个维度是所有 GPU 通用的基础机制，在本节展开；第 3 个 **Proxy** 属于 Hopper / Blackwell 异步引擎特性，放在第 4 节单独详解。
-
 ### 2.1 内存操作的强弱语义（Memory Ordering）
 
 PTX 将内存操作分为 **Weak（默认）** 与 **Strong（同步参与）** 两类：
@@ -54,7 +52,7 @@ PTX 将内存操作分为 **Weak（默认）** 与 **Strong（同步参与）** 
 
 > 注：表格中的 **RMW** 指 Read-Modify-Write（读-改-写）原子操作（如 `atomicAdd` / `atomicCAS` / `atom.exch`），一条指令同时包含读和写动作。
 
-`.relaxed` 保证**单地址**在作用域内的原子性与一致性，但当涉及**两个不同地址（如 `data` 和 `flag`）**时，`relaxed` **完全不保证先后顺序**，编译器和硬件可以把它们的执行顺序打乱。因此 `.relaxed` 专门用在**不需要附带传递其他数据**，或者**已经另有屏障兜底**的地方。（注：以下 C++ 示例中的 `atomicAdd_relaxed`、`ld_relaxed_sys`、`fence_acq_rel_sys`、`atomicAdd_acq_rel_gpu` 等为便于阅读的语义封装，底层分别对应 PTX 指令或 `libcu++` 的 `cuda::atomic` API。）
+`.relaxed` 保证**单地址**在作用域内的原子性与一致性，但当涉及**两个不同地址（如 `data` 和 `flag`）**时，`relaxed` **完全不保证先后顺序**，编译器和硬件可以把它们的执行顺序打乱。因此 `.relaxed` 专门用在**不需要附带传递其他数据**，或者**已经另有屏障兜底**的地方。
 
 **1. 纯计数器 / 动态任务分配**
 
@@ -121,7 +119,7 @@ GPU 线程数以万计，如果每次同步都全局刷缓存会极大拖慢性�
 | **`.gpu`**     | 同一张 GPU 上的所有 SM                      | 全卡统一 L2 Cache                 |
 | **`.sys`**     | 整个系统：所有 GPU（NVLink/PCIe）+ Host CPU | 目标设备 L2 / 系统互连一致性域    |
 
-> **关键规则（Morally Strong / 作用域双向包含）**：跨线程同步成立的前提是双方都使用 Strong 操作，且**彼此的 Scope 互相覆盖对方**。例如 GPU 0 通知 GPU 1 时，不能发端用 `.sys`、收端用 `.gpu`（因为 `.gpu` 不包含 GPU 0），**双向都必须用 `.sys`**。
+> **关键规则**：跨线程同步成立的前提是双方都使用 Strong 操作，且**彼此的 Scope 互相覆盖对方**。例如 GPU 0 通知 GPU 1 时，不能发端用 `.sys`、收端用 `.gpu`（因为 `.gpu` 不包含 GPU 0），**双向都必须用 `.sys`**。
 
 ### 2.3 经典同步模式：Message Passing
 
@@ -160,7 +158,7 @@ ld.weak.global.u32        %r3, [data];      // 4. 安全读数据
    - 等待本 SM 之前发出的写操作离开本地写缓冲 / L1，确保数据已经落地到对应 Scope 的一致性点（`.gpu` → 本卡 L2；`.sys` → 经 NVLink 落入目标卡 L2）之后，才发出就绪信号。
 2. **接收端 `acquire`（清旧 L1，去一致性点拉新值）**：
    - 轮询信号的 `ld.acquire` 本身绕过 L1、直接在 L2 完成，并阻止后续访存重排到信号就绪之前；
-   - 随后硬件会使**本 SM L1 中可能陈旧的数据缓存失效**（在许多架构实现中表现为作废本 SM 的 L1 数据缓存）——紧接着执行普通 `ld` 读取数据载荷时，会在 L1 Miss，从而强制回到共享 L2 拉取最新数据。
+   - 随后硬件会使**本 SM L1 中可能陈旧的数据缓存失效**（在许多架构实现中表现为作废本 SM 的 L1 数据缓存）——紧接着执行普通 `ld` 读取数据时，会在 L1 Miss，从而强制回到共享 L2 拉取最新数据。
 
 ## 4. Proxy 与异步引擎
 
@@ -179,10 +177,10 @@ ld.weak.global.u32        %r3, [data];      // 4. 安全读数据
 
 ### 4.2 TMA 的两个方向
 
-| 方向                      | 数据流向                                                    | 是否需要 `fence.proxy.async`？ | 原因与典型写法                                               |
-| ------------------------- | ----------------------------------------------------------- | :----------------------------: | ------------------------------------------------------------ |
-| **TMA Store**             | 线程写 SMEM (**Generic**) → TMA 读 SMEM 写 GMEM (**Async**) |            **需要**            | 线程写完 SMEM 后，在发射 `cp.async.bulk.tensor` 之前必须执行 `fence.proxy.async.shared::cta` |
-| **TMA Load（消费 SMEM）** | TMA 写 SMEM (**Async**) → 线程读 SMEM (**Generic**)         |           **不需要**           | TMA Load 通过 `mbarrier` 追踪完成字节数；线程成功 `mbarrier.try_wait` 后，PTX 规范对该搬运数据**隐式建立** Async → Generic 可见性 |
+| 方向          | 数据流向                                                    | 是否需要 `fence.proxy.async`？ | 原因与典型写法                                               |
+| ------------- | ----------------------------------------------------------- | :----------------------------: | ------------------------------------------------------------ |
+| **TMA Store** | 线程写 SMEM (**Generic**) → TMA 读 SMEM 写 GMEM (**Async**) |            **需要**            | 线程写完 SMEM 后，在发射 `cp.async.bulk.tensor` 之前必须执行 `fence.proxy.async.shared::cta` |
+| **TMA Load**  | TMA 写 SMEM (**Async**) → 线程读 SMEM (**Generic**)         |           **不需要**           | TMA Load 通过 `mbarrier` 追踪完成字节数；线程成功 `mbarrier.try_wait` 后，PTX 规范对该搬运数据**隐式建立** Async → Generic 可见性 |
 
 **常用 Proxy Fence**
 
@@ -211,4 +209,4 @@ Blackwell 新增了独立于寄存器与 SMEM 的片上 **Tensor Memory（TMEM�
 1. **NVIDIA PTX ISA — Chapter 8: Memory Consistency Model**：官方唯一权威形式化定义（Scopes、Morally Strong、Causality Order、Proxies、Fences）。
 2. **Daniel Lustig et al. (ASPLOS 2019)**, *A Formal Analysis of the NVIDIA PTX Memory Consistency Model*：PTX 内存模型设计者亲自撰写的论文，深入讲解 Scope 与 Morally Strong 的由来。
 3. **Colfax Research / CUTLASS Docs**：Hopper TMA、Warp Specialization、`mbarrier` 与 `tma_store_fence` 的工程最佳实践。
-4. **Blackwell PTX ISA 8.6+ (`tcgen05` & TMEM)**：第五代 Tensor Core 异步流水线与 TMEM 围栏规范。
+4. **Blackwell PTX ISA 8.6+ (`tcgen05` & TMEM)**：第五代 Tensor Core 异步流水线与 TMEM barrier 规范。
