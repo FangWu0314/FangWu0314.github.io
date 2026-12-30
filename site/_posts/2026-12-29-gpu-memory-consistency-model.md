@@ -61,7 +61,26 @@ PTX 将内存操作分为 **Weak（默认）** 与 **Strong（同步参与）** 
 uint32_t tile_id = atomicAdd_relaxed(&global_tile_counter, 1);
 ```
 
-**2. `relaxed` 自旋 + 单次 `fence`（性能优化标配）**
+**2. 无返回值的单向原子归约 `red`（默认即为 `.relaxed`）**
+
+PTX 的原子读-改-写有两条指令：`atom`（返回旧值）和 `red`（Reduction，**只做原子归约、不返回旧值**）。在 CUDA C++ 中调用 `atomicAdd(dst, val)` 且不使用返回值时，编译器通常会自动优化为发往 L2、无需等待结果回传的 `red` 指令。
+
+从内存模型视角看：
+
+- **`atom`** 既修改内存又向线程返回旧值（**既读又写**），因此支持 `.relaxed`、`.release`、`.acquire`、`.acq_rel` **全部 4 种**语义（比如前面抢 `tile_id` 要拿旧值，用的就是 `atom.relaxed`）；
+- **`red`** 虽然在内存端执行了读-改-写，但**不向发起线程返回旧值**（可以理解为纯写指令 `st`），因此不具备读取与等待能力，不支持 `.acquire` 和 `.acq_rel`，`.sem` 只剩 **`.relaxed`（默认值）和 `.release`** 两种：
+  - **用 `.relaxed`**：梯度累加、Split-K 结果归约、多卡 NVLS 组播归约（`multimem.red`）等**只管往目标地址原子累加数据、不靠它传递同步信号**的场景。
+  - **用 `.release`**：先写完数据，再用 `red.release` 给完成计数器 `+1` 来通知其他 SM 或其他 GPU（充当信号发布）。
+
+```ptx
+// 1. 纯数据归约：把局部结果原子累加到全局输出，无需返回旧值，也无需跨地址保序（不写 .sem 默认即为 .relaxed）
+red.relaxed.gpu.global.add.f32 [out_ptr], %f_partial;
+
+// 2. 通算融合多卡归约：经 NVSwitch 向多卡组播原子累加数据（用 relaxed 冲吞吐，全部算完后再另发 release 信号）
+multimem.red.relaxed.sys.global.add.f32 [mc_ptr], %f_val;
+```
+
+**3. `relaxed` 自旋 + 单次 `fence`（性能优化标配）**
 
 如果在 `while` 循环里直接用 `ld.acquire.sys`，每一次空转都会付出 `acquire` 的代价（可能反复触发更重的指令或清 L1）。更好的写法是**循环里用 `relaxed` 轻快轮询，等到条件满足再补一次 `fence`**：
 
